@@ -1,0 +1,9 @@
+# main_system/
+alpaca-trade-api>=3.0
+pandas>=2.0
+numpy>=1.24
+requests>=2.31
+streamlit>=1.30
+
+# fast_trader/
+websockets>=12.0

@@ -1,0 +1,40 @@
+# --- Secrets: niemals ins Repo ---
+.env
+*.env
+!.env.example
+
+# --- Laufzeitdateien: werden von den Bots erzeugt ---
+*.log
+*.log.[0-9]
+nohup.out
+*.lock
+*.tmp
+*.bak
+
+bot_status.json
+bot_positions.json
+bot_config.json
+kraken_price_history.json
+kraken_fast_trader_state.json
+sentiment_discovery_state.json
+av_request_budget.json
+macro_cache.json
+news_cache.json
+insider_cache.json
+analyst_cache.json
+earnings_cache.json
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
