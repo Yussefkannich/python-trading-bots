@@ -83,7 +83,16 @@ AENDERUNGEN GEGENUEBER DER VORVERSION (Fehleranalyse der Logs vom 31.08.-03.09.)
    die eingefrorenen Parameter beruhen.
    Jetzt: REENTRY_COOLDOWN_SECONDS = 3600.
 
-8) DIAGNOSE-LOGGING
+8) VERALTETER ANKERPUNKT NACH EINER UNTERBRECHUNG
+   Der Lauf vom 03.09. endete um 23:09 ohne Fehlermeldung (Rechner aus oder
+   im Ruhezustand). Beim Neustart am naechsten Morgen lagen zwar Samples
+   vor, aber alle aelter als das gesuchte 6h-Fenster. price_at_lookback()
+   nahm dann das juengste Sample VOR dem Loch und gab es als "Preis vor
+   6 Stunden" aus - ein 10 Stunden alter Preis, ohne jede Warnung.
+   Jetzt: Ist der Anker mehr als MAX_ANCHOR_STALENESS_SECONDS zu alt,
+   gibt es kein Signal, und die Statuszeile nennt die Luecke.
+
+9) DIAGNOSE-LOGGING
    Die Zeile "Historie muss sich erst 6h aufbauen" wurde nach JEDEM
    Reconnect neu geloggt, obwohl die Historie den Reconnect ueberlebt -
    das sah im Log nach einem Reset aus, der nie stattfand.
@@ -148,6 +157,20 @@ DRY_RUN = True   # Sicherheitsschalter - solange True werden NIE echte Orders ge
 PAPER_TRADE_EUR = 50.0   # simulierte Positionsgroesse pro Trade
 
 HEARTBEAT_INTERVAL_SECONDS = 900   # alle 15 Minuten eine Statuszeile ins Log
+
+# Wie weit der Ankerpunkt fuer das Momentum hoechstens vom gesuchten Zeitpunkt
+# (jetzt minus MOMENTUM_LOOKBACK_HOURS) abweichen darf.
+#
+# Im Normalbetrieb wird jede Minute ein Sample geschrieben, der Anker ist also
+# hoechstens ~60s zu alt. Nach einer Unterbrechung - Rechner im Ruhezustand,
+# Neustart, Prozess von aussen beendet - klafft in der Historie aber ein Loch.
+# Ohne diese Pruefung nimmt price_at_lookback() dann einfach das juengste
+# Sample VOR dem Loch und gibt es als "Preis vor 6 Stunden" aus, obwohl es
+# beliebig viel aelter sein kann. Das Momentum waere damit stumm falsch, und
+# der Bot koennte direkt nach dem Start auf eine Bewegung reagieren, die es so
+# nie gab. Ist der Anker zu alt, liefert die Funktion lieber gar nichts - der
+# Bot haelt dann still, bis die Historie wieder dicht ist.
+MAX_ANCHOR_STALENESS_SECONDS = 15 * 60
 
 # Alle Pfade absolut und relativ zum Skript-Ort - NICHT zum Arbeitsverzeichnis.
 # Genau das war der Grund, warum die Preis-Historie mal gefunden wurde und mal nicht.
@@ -328,6 +351,7 @@ class PriceHistory:
         max_samples = int((MOMENTUM_LOOKBACK_HOURS * 3600) / SAMPLE_INTERVAL_SECONDS) + 60
         self.samples: deque[tuple[float, float]] = deque(maxlen=max_samples)
         self._last_sample_time = 0.0
+        self.anchor_stale_by = 0.0
         self._load()
 
     def _load(self):
@@ -363,6 +387,14 @@ class PriceHistory:
 
     def coverage_text(self) -> str:
         h = self.coverage_hours()
+        if self.anchor_stale_by > 0:
+            # Zeitlich reicht die Historie zwar zurueck, aber im Fenster klafft
+            # ein Loch - z.B. nach einem Neustart oder Ruhezustand.
+            luecke_h = self.anchor_stale_by / 3600
+            neueste_h = (time.time() - self.samples[-1][0]) / 3600 if self.samples else 0.0
+            return (f"Luecke in der Historie: naechster Ankerpunkt ist {luecke_h:.1f}h "
+                    f"zu alt, juengstes Sample vor {neueste_h:.1f}h - kein Signal, "
+                    f"bis das Fenster wieder dicht ist")
         if h >= MOMENTUM_LOOKBACK_HOURS:
             return f"aeltestes vor {h:.1f}h - Lookback von {MOMENTUM_LOOKBACK_HOURS}h ist abgedeckt"
         fehlt = MOMENTUM_LOOKBACK_HOURS - h
@@ -379,7 +411,14 @@ class PriceHistory:
             self._save()
 
     def price_at_lookback(self) -> float | None:
-        """Preis moeglichst nah an 'jetzt minus MOMENTUM_LOOKBACK_HOURS' Stunden."""
+        """
+        Preis moeglichst nah an 'jetzt minus MOMENTUM_LOOKBACK_HOURS' Stunden.
+
+        Gibt None zurueck, wenn es noch nicht genug Historie gibt ODER wenn der
+        beste verfuegbare Ankerpunkt mehr als MAX_ANCHOR_STALENESS_SECONDS zu
+        alt ist (Loch in der Historie nach einer Unterbrechung, siehe dort).
+        """
+        self.anchor_stale_by = 0.0   # fuer die Statuszeile im Log
         if not self.samples:
             return None
         target_time = time.time() - (MOMENTUM_LOOKBACK_HOURS * 3600)
@@ -393,6 +432,13 @@ class PriceHistory:
                 best = (ts, price)
             else:
                 break
+
+        stale_by = target_time - best[0]
+        if stale_by > MAX_ANCHOR_STALENESS_SECONDS:
+            # Der naechstgelegene Anker liegt jenseits des Lochs. Lieber kein
+            # Signal als ein Signal auf Basis eines veralteten Preises.
+            self.anchor_stale_by = stale_by
+            return None
         return best[1]
 
 

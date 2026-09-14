@@ -389,10 +389,31 @@ def compute_event_score(feed: list, event_keywords: dict = None) -> float:
     return float(np.clip(total / hits, -1, 1))
 
 
+def av_news_ticker(ticker: str, is_crypto: bool = False) -> str:
+    """
+    Uebersetzt einen Ticker in die Schreibweise, die der Alpha-Vantage-
+    Endpunkt NEWS_SENTIMENT erwartet. Aktien bleiben unveraendert, Krypto
+    bekommt das Praefix "CRYPTO:" (also "BTC" -> "CRYPTO:BTC").
+
+    Ohne dieses Praefix loest Alpha Vantage das Kuerzel als AKTIENTICKER auf.
+    Fuer die Krypto-Watchlist hiess das konkret: LTC -> LTC Properties Inc
+    (Pflegeimmobilien-REIT), LINK -> Interlink Electronics, waehrend AVAX (kein
+    Aktienticker) bei 0.0 blieb. Die Sentiment- und Event-Scores der Krypto-
+    Symbole stammten damit aus News zu voellig unbeteiligten Unternehmen.
+    Zusaetzlich vergleicht compute_sentiment_score() gegen dasselbe Kuerzel,
+    und im Feed steht bei Krypto ebenfalls "CRYPTO:BTC" - beide Seiten muessen
+    also dieselbe Schreibweise verwenden.
+    """
+    if is_crypto and not ticker.startswith("CRYPTO:"):
+        return f"CRYPTO:{ticker}"
+    return ticker
+
+
 def get_news_scores(ticker: str, alphavantage_key: str, benzinga_key: str,
                      cache: dict, cache_seconds: int = 30 * 60,
                      event_keywords: dict = None,
-                     budget_file: str = None, max_per_day: int = None) -> tuple:
+                     budget_file: str = None, max_per_day: int = None,
+                     is_crypto: bool = False) -> tuple:
     """
     Gibt (sentiment_score, event_score) zurueck. Nutzt das uebergebene
     cache-Dict (vom Aufrufer verwaltet, z.B. ein Modul-globales {} pro Bot),
@@ -408,15 +429,21 @@ def get_news_scores(ticker: str, alphavantage_key: str, benzinga_key: str,
     zurueck, statt faelschlich auf 0.0 gesetzt zu werden.
 
     cache-Format: {ticker: {"sentiment": float, "event": float, "timestamp": datetime}}
+    Als Cache-Schluessel dient die Alpha-Vantage-Schreibweise (bei Krypto also
+    "CRYPTO:BTC"), damit Krypto- und gleichnamige Aktien-Eintraege sich nicht
+    gegenseitig ueberschreiben.
     """
     now = datetime.now()
-    cached = cache.get(ticker)
+    av_ticker = av_news_ticker(ticker, is_crypto)
+    cached = cache.get(av_ticker)
     if cached and (now - cached["timestamp"]).total_seconds() < cache_seconds:
         return cached["sentiment"], cached["event"]
 
-    av_feed = fetch_alphavantage_news(ticker, alphavantage_key,
+    av_feed = fetch_alphavantage_news(av_ticker, alphavantage_key,
                                        budget_file=budget_file, max_per_day=max_per_day)
-    benzinga_feed = fetch_benzinga_news(ticker, benzinga_key)
+    # Benzinga ist ein Aktien-News-Dienst und wuerde bei "BTC"/"LTC"/"LINK"
+    # dieselben falschen Aktientreffer liefern -> fuer Krypto ueberspringen.
+    benzinga_feed = [] if is_crypto else fetch_benzinga_news(ticker, benzinga_key)
 
     if av_feed is None:
         if not benzinga_feed:
@@ -433,13 +460,15 @@ def get_news_scores(ticker: str, alphavantage_key: str, benzinga_key: str,
         log.info(f"[{ticker}] AV fehlgeschlagen, Benzinga-Fallback aktiv ({len(benzinga_feed)} News) -> Event-Score neu berechnet.")
         sentiment = cached["sentiment"] if cached else 0.0
         event = compute_event_score(benzinga_feed, event_keywords)
-        cache[ticker] = {"sentiment": sentiment, "event": event, "timestamp": now}
+        cache[av_ticker] = {"sentiment": sentiment, "event": event, "timestamp": now}
         return sentiment, event
 
-    sentiment = compute_sentiment_score(av_feed, ticker)
+    # Der Vergleichs-Ticker muss derselbe sein, der auch abgefragt wurde:
+    # im Feed steht bei Krypto "CRYPTO:BTC", nicht "BTC".
+    sentiment = compute_sentiment_score(av_feed, av_ticker)
     event = compute_event_score(av_feed + benzinga_feed, event_keywords)
 
-    cache[ticker] = {"sentiment": sentiment, "event": event, "timestamp": now}
+    cache[av_ticker] = {"sentiment": sentiment, "event": event, "timestamp": now}
     return sentiment, event
 
 
@@ -645,11 +674,16 @@ def get_macro_score(api_key: str, cache: dict,
         log.warning("Makro-Daten aktuell nicht verfuegbar (Budget/Rate-Limit/Fehler) - alter Cache-Wert bleibt bestehen.")
         return cache.get("score", 0.0)
 
-    fed_score = trend_score(fed_rate)
-    cpi_score = trend_score(cpi)
-    unemployment_score = trend_score(unemployment)
+    # Nur Teilserien mitteln, die tatsaechlich Daten geliefert haben. Die
+    # bisherige Zeile "valid_scores = [s for s in (...)]" filterte nichts:
+    # fehlgeschlagene Serien gingen als 0.0 in den Mittelwert ein und
+    # verwaesserten ihn (z.B. Fed-Score -1.0 bei zwei fehlenden Serien ->
+    # -0.33 statt -1.0), obwohl der Variablenname etwas anderes andeutet.
+    valid_scores = []
+    for series in (fed_rate, cpi, unemployment):
+        if series:
+            valid_scores.append(trend_score(series))
 
-    valid_scores = [s for s in (fed_score, cpi_score, unemployment_score)]
     score = float(np.clip(np.mean(valid_scores), -1, 1)) if valid_scores else 0.0
 
     cache["score"] = score
