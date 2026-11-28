@@ -1,17 +1,18 @@
 # Python Trading Bots
 
-Zwei eigenstaendige, automatisierte Handelssysteme in Python — beide ausschliesslich
+Drei eigenstaendige, automatisierte Handelssysteme in Python — alle ausschliesslich
 im **Paper-Trading-Betrieb**, also mit simuliertem Geld. Das Projekt ist als
 Lernprojekt entstanden und dokumentiert bewusst auch das, was **nicht**
 funktioniert hat.
 
-> **Hinweis:** Keine Anlageberatung. Beide Bots handeln mit Spielgeld.
+> **Hinweis:** Keine Anlageberatung. Alle Bots handeln mit Spielgeld.
 > `kraken_fast_trader.py` besitzt einen harten `DRY_RUN`-Schalter und bricht mit
-> einer Fehlermeldung ab, wenn er auf `False` gesetzt wird.
+> einer Fehlermeldung ab, wenn er auf `False` gesetzt wird. `etf_long_short_paper.py`
+> kennt nur den Alpaca-Paper-Endpoint, einen Live-Modus gibt es nicht.
 
 ---
 
-## Die beiden Systeme
+## Die drei Systeme
 
 ### `main_system/` — Mehr-Signal-Bot (Alpaca, US-Aktien + Krypto)
 
@@ -44,6 +45,19 @@ Preis-Historie und handelt ein Momentum-Signal ueber sechs Stunden Rueckblick.
 
 - `kraken_fast_trader.py` — der Live-Bot (Paper)
 - `kraken_proxy_backtest.py` — Backtest auf Stundenkerzen, mit A/B-Schalter
+
+### `etf_bot/` — Trend-Bot long/short (Alpaca, ETFs)
+
+Taegliche Trendregel auf SPY, QQQ, IWM, DIA, TLT und GLD: long, wenn der Kurs
+ueber der SMA200 liegt und SMA20 > SMA50; short im Spiegelfall; sonst flat.
+
+Risikomanagement: max. 10 % des Kontowerts je ETF und 60 % gesamt, Stop-Loss
+bei 5 % (alle 15 Minuten geprueft), Umschichtung hoechstens einmal pro Tag.
+Vor jeder Order wird auf offene Orders geprueft, damit eine haengende Order
+nicht mehrfach gesendet wird. Eine Dateisperre verhindert eine zweite Instanz,
+und `--dry-run` sendet keine Orders und schreibt keinen Zustand.
+
+- `etf_long_short_paper.py` — der Bot, mit `--selftest` (ohne Netz und Keys)
 
 ---
 
@@ -95,6 +109,11 @@ python fast_trader/kraken_fast_trader.py
 # Backtest
 python fast_trader/kraken_proxy_backtest.py
 python fast_trader/kraken_proxy_backtest.py --compare
+
+# ETF-Trend-Bot
+python etf_bot/etf_long_short_paper.py --selftest
+python etf_bot/etf_long_short_paper.py --once --dry-run   # ein Durchlauf, keine Orders
+python etf_bot/etf_long_short_paper.py
 ```
 
 ---

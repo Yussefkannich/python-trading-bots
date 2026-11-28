@@ -16,6 +16,8 @@ bot_positions.json
 bot_config.json
 kraken_price_history.json
 kraken_fast_trader_state.json
+etf_bot_state.json
+etf_bot_status.json
 sentiment_discovery_state.json
 av_request_budget.json
 macro_cache.json
