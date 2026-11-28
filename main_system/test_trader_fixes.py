@@ -322,6 +322,33 @@ def broken_clock():
 
 fake.get_clock = broken_clock
 check("Clock-Fehler -> closed", trader.get_market_session() == "closed")
+fake.get_clock = lambda: FakeClock()
+
+# --- News-Gewichte 0 -> keine News-Abfrage (spart Alpha-Vantage-Budget) ----
+news_calls = {"n": 0}
+
+
+def counting_news(s):
+    news_calls["n"] += 1
+    return 1.0, 1.0
+
+
+trader.get_news_scores = counting_news
+reset(qty=None)
+with open(trader.CONFIG_FILE, "w") as f:
+    json.dump({"weight_sentiment": 0.0, "weight_event": 0.0}, f)
+trader.evaluate_and_trade("AAPL", is_crypto=False, session="regular")
+st = trader.bot_status["symbols"]["AAPL"]
+check("News-Gewichte 0 -> News werden nicht abgefragt, Scores 0",
+      news_calls["n"] == 0 and st.get("sentiment_score") == 0.0 and st.get("event_score") == 0.0,
+      f"abfragen={news_calls['n']}, status={ {k: st.get(k) for k in ('sentiment_score', 'event_score')} }")
+
+with open(trader.CONFIG_FILE, "w") as f:
+    json.dump({"weight_sentiment": 0.2, "weight_event": 0.0}, f)
+trader.evaluate_and_trade("AAPL", is_crypto=False, session="regular")
+check("Ein News-Gewicht > 0 -> News werden weiter abgefragt", news_calls["n"] == 1,
+      f"abfragen={news_calls['n']}")
+os.remove(trader.CONFIG_FILE)
 
 print()
 failed = [r for r in results if not r[1]]

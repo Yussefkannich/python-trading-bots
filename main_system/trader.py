@@ -848,6 +848,37 @@ def load_weights() -> tuple[float, float, float, float, float, float]:
 
 
 def evaluate_and_trade(symbol: str, is_crypto: bool, session: str):
+    """
+    Trifft fuer EIN Symbol die komplette Handelsentscheidung eines Zyklus.
+    Wird von run() alle PRICE_CHECK_INTERVAL Sekunden je Symbol aufgerufen.
+
+    Ablauf:
+      1. Kurs und SMA-Signal von Alpaca holen (get_sma_signal). Ohne gueltigen
+         Kurs wird das Symbol uebersprungen, noch bevor News abgefragt werden.
+      2. Die uebrigen Signale holen (Sentiment, Event, Insider, Analyst, Makro)
+         und mit den Gewichten aus load_weights() zu einem Score von -1 bis +1
+         verrechnen.
+      3. Aktuelle Position bei Alpaca abfragen. Ist sie unbekannt, wird nicht
+         gehandelt.
+      4. Entscheiden, in dieser Reihenfolge:
+           - Stop-Loss ausgeloest -> Position schliessen, Sperrfrist setzen
+           - Score >= BUY_THRESHOLD  -> Short eindecken oder long gehen
+           - Score <= SELL_THRESHOLD -> Long verkaufen oder short gehen
+             (kein Short bei Krypto oder wenn ALLOW_SHORT_SELLING=False)
+           - sonst halten
+         Eine bestehende Position wird nicht aufgestockt (ALLOW_PYRAMIDING).
+         Eine neue Position wird nur eroeffnet, wenn keine Sperrfrist laeuft
+         und keine Order offen ist.
+      5. Ergebnis mit update_status() fuer das Dashboard festhalten.
+
+    Parameter:
+      symbol    : z.B. "AAPL" oder "BTC/USD"
+      is_crypto : True fuer Krypto (24/7, kein Short-Selling)
+      session   : "regular", "extended" oder "crypto" (aus get_market_session);
+                  bei "extended" gehen Aktien-Orders als Extended-Hours-Order raus.
+
+    Gibt nichts zurueck. Orders werden direkt ueber place_order() gesendet.
+    """
     weight_sma, weight_sentiment, weight_event, weight_insider, weight_analyst, weight_macro = load_weights()
 
     sma_signal, price = get_sma_signal(symbol, is_crypto)
@@ -865,7 +896,15 @@ def evaluate_and_trade(symbol: str, is_crypto: bool, session: str):
         update_status(symbol, 0.0, sma_signal, 0.0, 0.0, 0.0, 0.0, 0.0, -1, 0.0, "skipped_no_price")
         return
 
-    sentiment_score, event_score = get_news_scores(symbol)
+    # Sind beide News-Gewichte 0 (bot_config.json), wird die News-Abfrage
+    # gar nicht erst gestellt. Sonst verbraucht sie weiter das knappe
+    # Alpha-Vantage-Tagesbudget (seit NEWS_SENTIMENT Premium ist, sogar ohne
+    # Ergebnis), das Insider/Analyst/Makro dann fehlt. Die Scores werden auf
+    # 0.0 gesetzt, damit Log und Dashboard keine alten Cache-Werte zeigen.
+    if weight_sentiment == 0 and weight_event == 0:
+        sentiment_score, event_score = 0.0, 0.0
+    else:
+        sentiment_score, event_score = get_news_scores(symbol)
     insider_score, analyst_score = get_insider_analyst_scores(symbol)
     macro_score = get_macro_score()
     earnings_factor, days_to_earnings = get_earnings_position_factor(symbol)
