@@ -53,6 +53,35 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
+
+def _load_dotenv(path):
+    """
+    Laedt KEY=VALUE-Zeilen aus .env in os.environ (ohne Zusatzpaket).
+    Bereits gesetzte Variablen (z.B. per `source .env` exportiert) gewinnen.
+    Kommentare (#), Leerzeilen, ein fuehrendes `export ` und Anfuehrungszeichen
+    um den Wert werden beruecksichtigt. Werte werden nie ausgegeben.
+    """
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].lstrip()
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            elif " #" in value:
+                value = value.split(" #", 1)[0].rstrip()
+            if key:
+                os.environ.setdefault(key, value)
+
+
+_load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
 import requests
 import pandas as pd
 import numpy as np

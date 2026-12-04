@@ -556,10 +556,19 @@ def get_insider_congress_score(ticker: str, api_key: str, cache: dict,
     insider_tx = insider_tx or []
     congress_tx = congress_tx or []
 
-    insider_score = _compute_buy_sell_ratio_score(insider_tx, window_days=window_days)
+    # Nur Kaeufe zaehlen (Variante B, 03.12.2026):
+    # Alpha Vantage liefert die SEC-Form-4-Codes. P = Kauf an der Boerse mit
+    # eigenem Geld, S = Verkauf, A/M/F/G = Gehaltsaktien, Umwandlung, Steuer,
+    # Schenkung. Frueher zaehlte "A" als Kauf und Verkaeufe wurden unter "D"
+    # gesucht, das es nicht gibt - daher stand Insider bei allen Aktien auf 1.0.
+    # Planmaessige Verkaeufe sagen wenig aus, also werden sie ignoriert:
+    # ein echter Kauf ergibt +1, sonst 0. sell_value=None zaehlt keine Verkaeufe.
+    insider_score = _compute_buy_sell_ratio_score(
+        insider_tx, buy_value="P", sell_value=None, window_days=window_days,
+    )
     congress_score = _compute_buy_sell_ratio_score(
         congress_tx, buy_field="transaction_type", buy_value="Purchase",
-        sell_value="Sale", window_days=window_days,
+        sell_value=None, window_days=window_days,
     )
 
     score = float(np.clip((insider_score + congress_score) / 2, -1, 1))
@@ -604,13 +613,20 @@ def get_analyst_score(ticker: str, api_key: str, cache: dict,
     score = 0.0
     if estimates:
         try:
-            latest = estimates[0]
-            current_est = float(latest.get("eps_estimate_current_quarter", 0) or 0)
-            # 7-Tage-Vergleichswert, falls von der API geliefert
-            est_7d_ago = float(latest.get("eps_estimate_current_quarter_7_days_ago", 0) or 0)
-            if est_7d_ago != 0:
-                diff_pct = (current_est - est_7d_ago) / abs(est_7d_ago)
-                score = float(np.clip(diff_pct * 5, -1, 1))
+            # Alpha Vantage liefert Jahres- und Quartalsschaetzungen gemischt,
+            # neueste zuerst. Gebraucht wird das naechste noch offene Quartal.
+            # Feldnamen laut echter API-Antwort: eps_estimate_average(_7_days_ago).
+            heute = now.strftime("%Y-%m-%d")
+            quartale = [e for e in estimates
+                        if "quarter" in str(e.get("horizon", "")).lower()
+                        and str(e.get("date", "")) >= heute]
+            if quartale:
+                naechstes = min(quartale, key=lambda e: e["date"])
+                current_est = float(naechstes.get("eps_estimate_average") or 0)
+                est_7d_ago = float(naechstes.get("eps_estimate_average_7_days_ago") or 0)
+                if est_7d_ago != 0:
+                    diff_pct = (current_est - est_7d_ago) / abs(est_7d_ago)
+                    score = float(np.clip(diff_pct * 5, -1, 1))
         except (ValueError, TypeError, KeyError):
             score = 0.0
 
